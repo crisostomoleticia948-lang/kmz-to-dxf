@@ -1,76 +1,223 @@
-body {
-  font-family: 'Inter', sans-serif;
-  background: #0f172a; /* azul escuro */
-  color: #f1f5f9;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>KMZ/KML → DXF</title>
 
-.card {
-  background: #1e293b;
-  width: 95%;
-  max-width: 520px;
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0,0,0,.4);
-  padding: 32px;
-  text-align: center;
-}
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.js"></script>
 
-h1 {
-  margin: 0 0 12px;
-  font-size: 26px;
-  color: #f8fafc;
-}
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background: #0f172a;
+      color: #f1f5f9;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    .card {
+      background: #1e293b;
+      width: 95%;
+      max-width: 520px;
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.4);
+      padding: 32px;
+      text-align: center;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 26px;
+      color: #f8fafc;
+    }
+    p {
+      color: #cbd5e1;
+      margin-bottom: 24px;
+    }
+    .drop {
+      border: 2px dashed #38bdf8;
+      border-radius: 10px;
+      padding: 40px 20px;
+      background: #0f172a;
+      cursor: pointer;
+      transition: .3s;
+    }
+    .drop:hover {
+      background: #1e40af;
+    }
+    input { display: none; }
+    button {
+      margin-top: 18px;
+      width: 100%;
+      background: linear-gradient(90deg, #3b82f6, #06b6d4);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 16px;
+      cursor: pointer;
+      transition: .3s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled {
+      background: #475569;
+      cursor: not-allowed;
+    }
+    #status {
+      margin-top: 16px;
+      font-weight: bold;
+      min-height: 20px;
+      color: #f8fafc;
+    }
+    .small {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .progress {
+      width: 100%;
+      background: #374151;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-top: 16px;
+    }
+    .progress-bar {
+      height: 12px;
+      background: #3b82f6;
+      width: 0%;
+      transition: width .3s;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>KMZ/KML → DXF</h1>
+    <p>Converta arquivos do Google Earth para AutoCAD diretamente no navegador.</p>
 
-p {
-  color: #cbd5e1;
-  margin-bottom: 24px;
-}
+    <label class="drop" for="fileInput">
+      <div style="font-size:42px;">📍</div>
+      <div><strong>Arraste o arquivo aqui</strong></div>
+      <div>ou clique para selecionar um .kmz ou .kml</div>
+    </label>
 
-.drop {
-  border: 2px dashed #38bdf8;
-  border-radius: 10px;
-  padding: 40px 20px;
-  background: #0f172a;
-  cursor: pointer;
-  transition: .3s;
-}
-.drop:hover {
-  background: #1e40af;
-}
+    <input type="file" id="fileInput" accept=".kmz,.kml"/>
 
-button {
-  margin-top: 18px;
-  width: 100%;
-  background: linear-gradient(90deg, #3b82f6, #06b6d4);
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  padding: 14px;
-  font-size: 16px;
-  cursor: pointer;
-  transition: .3s;
-}
-button:hover {
-  opacity: 0.9;
-}
-button:disabled {
-  background: #475569;
-  cursor: not-allowed;
-}
+    <button id="convertBtn" disabled>Converter para DXF</button>
+    <button id="downloadDWG" disabled>Baixar DWG</button>
 
-#status {
-  margin-top: 16px;
-  font-weight: bold;
-  min-height: 20px;
-  color: #f8fafc;
-}
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    <div id="status"></div>
 
-.small {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #94a3b8;
+    <div class="small">
+      Funciona sem instalação • GitHub Pages • Gera DXF editável
+    </div>
+  </div>
+
+<script>
+let selectedFile = null;
+const input = document.getElementById('fileInput');
+const btn = document.getElementById('convertBtn');
+const dwgBtn = document.getElementById('downloadDWG');
+const statusEl = document.getElementById('status');
+const progressBar = document.getElementById('progressBar');
+
+// Definição da projeção UTM SIRGAS 2000 (exemplo: fuso 23S)
+proj4.defs("EPSG:31983","+proj=utm +zone=23 +south +datum=SIRGAS2000 +units=m +no_defs");
+
+input.addEventListener('change', e => {
+  selectedFile = e.target.files[0];
+  btn.disabled = !selectedFile;
+  statusEl.textContent = selectedFile ? `Arquivo: ${selectedFile.name}` : '';
+});
+
+btn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+
+  statusEl.textContent = 'Processando...';
+  progressBar.style.width = '10%';
+
+  try {
+    let kmlText = '';
+
+    if (selectedFile.name.toLowerCase().endsWith('.kmz')) {
+      const zip = await JSZip.loadAsync(selectedFile);
+      progressBar.style.width = '30%';
+      const kmlName = Object.keys(zip.files).find(n => n.toLowerCase().endsWith('.kml'));
+      if (!kmlName) throw new Error('Nenhum KML encontrado no KMZ.');
+      kmlText = await zip.files[kmlName].async('string');
+    } else {
+      kmlText = await selectedFile.text();
+    }
+
+    progressBar.style.width = '50%';
+
+    const parser = new DOMParser();
+    const kmlDom = parser.parseFromString(kmlText, 'text/xml');
+    const geojson = toGeoJSON.kml(kmlDom);
+
+    progressBar.style.width = '70%';
+
+    const dxf = buildDXF(geojson);
+
+    const blob = new Blob([dxf], { type: 'application/dxf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = selectedFile.name.replace(/\.(kmz|kml)$/i, '.dxf');
+    a.click();
+
+    progressBar.style.width = '100%';
+    statusEl.textContent = 'DXF gerado com sucesso!';
+    dwgBtn.disabled = false;
+
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = 'Erro: ' + err.message;
+    progressBar.style.width = '0%';
+  }
+});
+
+dwgBtn.addEventListener('click', () => {
+  alert("O arquivo baixado é DXF. Para usar como DWG, abra no AutoCAD e salve como DWG.");
+});
+
+function buildDXF(geojson) {
+  let out = '';
+  function add(code, value) { out += code + '\n' + value + '\n'; }
+
+  add(0, 'SECTION'); add(2, 'HEADER'); add(0, 'ENDSEC');
+  add(0, 'SECTION'); add(2, 'ENTITIES');
+
+  for (const f of geojson.features) {
+    const g = f.geometry;
+    if (!g) continue;
+
+    if (g.type === 'Point') {
+      const [lon, lat] = g.coordinates;
+      const [x,y] = proj4("EPSG:4326","EPSG:31983",[lon,lat]);
+      add(0, 'POINT'); add(8, 'Pontos'); add(10, x); add(20, y);
+    }
+
+    if (g.type === 'LineString') addPolyline(g.coordinates, false, 'Linhas');
+    if (g.type === 'Polygon') addPolyline(g.coordinates[0], true, 'Poligonos');
+    if (g.type === 'MultiLineString') for (const line of g.coordinates) addPolyline(line, false, 'Linhas');
+    if (g.type === 'MultiPolygon') for (const poly of g.coordinates) addPolyline(poly[0], true, 'Poligonos');
+  }
+
+  add(0, 'ENDSEC'); add(0, 'EOF');
+  return out;
+
+  function addPolyline(coords, closed, layer) {
+    add(0, 'LWPOLYLINE'); add(8, layer); add(90, coords.length); add(70, closed ? 1 : 0);
+    for (const [lon,lat] of coords) {
+      const [x,y] = proj4("EPSG:4326","EPSG:31983",[lon,lat]);
+      add(10, x); add(20, y);
+    }
+  }
 }
+</script>
+</body>
+</html>
